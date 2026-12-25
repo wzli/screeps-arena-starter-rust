@@ -49,16 +49,15 @@ impl<C: Config> Behaviour<C> for RootBehaviour {
             spawns.into_iter().partition(|x| x.my().unwrap_or(false));
 
         // spawn harvester
-        let harvester = self
-            .my_spawns
-            .first()
-            .unwrap()
-            .spawn_creep(&gen_parts(&[(Part::Carry, 5), (Part::Move, 2)]))
-            .unwrap();
+        let mut creeps = Creeps::default();
+        if let Some(spawn) = self.my_spawns.first() {
+            match spawn.spawn_creep(&gen_parts(&[(Part::Carry, 5), (Part::Move, 2)])) {
+                Ok(harvester) => creeps.spawning.push(harvester),
+                Err(err) => warn!(Error=?err, "Spawn harvester"),
+            }
+        }
 
         // create harvest plan
-        let mut creeps = Creeps::default();
-        creeps.spawning.push(harvester);
         let harvest = HarvestBehaviour {
             my_spawns: self.my_spawns.clone(),
             creeps,
@@ -89,17 +88,14 @@ impl<C: Config> Behaviour<C> for RootBehaviour {
         (self.my_creeps, self.op_creeps) = creeps.into_iter().partition(|x| x.my());
 
         // spawn attack creeps
-        if let Ok(creep) = self
-            .my_spawns
-            .first()
-            .unwrap()
-            .spawn_creep(&self.attack_parts)
-        {
-            plan.get_cast_mut::<AttackBehaviour>("attack")
-                .unwrap()
-                .creeps
-                .spawning
-                .push(creep);
+        if let Some(spawn) = self.my_spawns.first() {
+            if let Ok(creep) = spawn.spawn_creep(&self.attack_parts) {
+                plan.get_cast_mut::<AttackBehaviour>("attack")
+                    .unwrap()
+                    .creeps
+                    .spawning
+                    .push(creep);
+            }
         }
     }
 }
@@ -118,31 +114,33 @@ impl<C: Config> Behaviour<C> for HarvestBehaviour {
     }
 
     fn on_run(&mut self, _plan: &mut Plan<C>) {
-        let spawn = self.my_spawns.first().unwrap();
-
-        // find all cointainers with energy
-        let containers = get_objects_by_prototype(prototypes::STRUCTURE_CONTAINER)
-            .iter()
-            .filter(|x| x.store().get(ResourceType::Energy).unwrap_or(0) > 20)
-            .collect::<Array>();
-
         self.creeps.update_existing();
-        for creep in &self.creeps.existing {
-            if creep.store().get(ResourceType::Energy).unwrap() == 0 {
-                // harvest from containers
-                if let Some(closest) = creep.find_closest_by_path(&containers, None).map(obj_from) {
+        if let Some(spawn) = self.my_spawns.first() {
+            // find all cointainers with energy
+            let containers = get_objects_by_prototype(prototypes::STRUCTURE_CONTAINER)
+                .iter()
+                .filter(|x| x.store().get(ResourceType::Energy).unwrap_or(0) > 20)
+                .collect::<Array>();
+
+            for creep in &self.creeps.existing {
+                if creep.store().get(ResourceType::Energy).unwrap_or(0) == 0 {
+                    // harvest from containers
+                    if let Some(closest) =
+                        creep.find_closest_by_path(&containers, None).map(obj_from)
+                    {
+                        ok_or_move_to(
+                            creep.withdraw(&closest, ResourceType::Energy, None),
+                            creep,
+                            &closest,
+                        );
+                    }
+                } else {
                     ok_or_move_to(
-                        creep.withdraw(&closest, ResourceType::Energy, None),
+                        creep.transfer(spawn, ResourceType::Energy, None),
                         creep,
-                        &closest,
+                        spawn,
                     );
                 }
-            } else {
-                ok_or_move_to(
-                    creep.transfer(spawn, ResourceType::Energy, None),
-                    creep,
-                    spawn,
-                );
             }
         }
     }
@@ -162,11 +160,12 @@ impl<C: Config> Behaviour<C> for AttackBehaviour {
     }
 
     fn on_run(&mut self, _plan: &mut Plan<C>) {
-        let spawn = self.op_spawns.first().unwrap();
         // send creeps to attack opponent
         self.creeps.update_existing();
-        for creep in &self.creeps.existing {
-            ok_or_move_to(creep.attack(spawn), creep, spawn);
+        if let Some(spawn) = self.op_spawns.first() {
+            for creep in &self.creeps.existing {
+                ok_or_move_to(creep.attack(spawn), creep, spawn);
+            }
         }
     }
 }

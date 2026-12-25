@@ -14,11 +14,7 @@ pub mod swamp;
 #[cfg(feature = "arena-spawn-and-swamp")]
 use swamp as mode;
 
-#[cfg(any(
-    feature = "arena-capture-the-flag",
-    feature = "arena-spawn-and-swamp",
-    feature = "arena-collect-and-control"
-))]
+#[cfg(feature = "arena-spawn-and-swamp")]
 #[wasm_bindgen(js_name = loop)]
 pub fn tick() {
     // create plan config
@@ -32,19 +28,17 @@ pub fn tick() {
     static mut PLAN: Option<dpt::Plan<Config>> = None;
     // init and run plan
     unsafe {
-        match &mut PLAN {
-            None => {
-                logging::init(logging::Info);
-                info!("{:?}", game::arena_info());
+        PLAN.get_or_insert_with(|| {
+            logging::init(logging::Info);
+            info!("{:?}", game::arena_info());
 
-                PLAN = Some(dpt::Plan::new(
-                    mode::behaviour::RootBehaviour::default().into(),
-                    "root",
-                    1,
-                    true,
-                ));
-            }
-            Some(plan) => plan.run(),
-        }
+            dpt::Plan::new(
+                mode::behaviour::RootBehaviour::default().into(),
+                "root",
+                1,
+                true,
+            )
+        })
+        .run();
     }
 }
